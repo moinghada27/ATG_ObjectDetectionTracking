@@ -1,48 +1,59 @@
+import tempfile
 import cv2
+import numpy as np
+from PIL import Image
+import streamlit as st
 from ultralytics import YOLO
 
-# 1. Load pre-trained YOLOv8 model (automatically downloads yolov8n.pt on first run)
-model = YOLO("yolov8n.pt")
+st.set_page_config(page_title="Object Detection & Tracking", layout="wide")
+st.title("Real-Time Object Detection and Tracking (YOLOv8)")
 
-# 2. Set up video input: use 0 for webcam, or replace with a video path like "video.mp4"
-VIDEO_SOURCE = 0
-cap = cv2.VideoCapture(VIDEO_SOURCE)
 
-if not cap.isOpened():
-    print("Error: Could not open video source. Check your webcam or video file path.")
-    exit()
+@st.cache_resource
+def load_model():
+  return YOLO("yolov8n.pt")
 
-print("Starting Real-Time Object Detection & Tracking... Press 'Q' to quit.")
 
-while True:
-    ret, frame = cap.read()
-    if not ret:
-        print("End of video stream or failed to grab frame.")
-        break
+model = load_model()
 
-    # 3. Run object detection + tracking (persist=True keeps tracking IDs across frames)
-    results = model.track(frame, persist=True, tracker="bytetrack.yaml", verbose=False)
+mode = st.sidebar.radio("Select Input Source", ["Upload Video", "Upload Image"])
+conf_threshold = st.sidebar.slider("Confidence Threshold", 0.1, 1.0, 0.35, 0.05)
 
-    # 4. Draw bounding boxes, labels, and tracking IDs on the frame
+if mode == "Upload Image":
+  uploaded_img = st.file_uploader("Upload an image", type=["jpg", "jpeg", "png"])
+  if uploaded_img is not None:
+    image = Image.open(uploaded_img)
+    frame = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
+
+    results = model.predict(frame, conf=conf_threshold)
     annotated_frame = results[0].plot()
+    annotated_rgb = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
 
-    # Add header overlay
-    cv2.putText(
-        annotated_frame,
-        "AI Tech Gen - Task 4: Object Detection & Tracking (Press Q to Exit)",
-        (15, 30),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.65,
-        (0, 255, 0),
-        2
+    st.image(
+        annotated_rgb, caption="Detected Objects", use_container_width=True
     )
 
-    # 5. Display output in real time
-    cv2.imshow("Object Detection & Tracking", annotated_frame)
+elif mode == "Upload Video":
+  uploaded_video = st.file_uploader("Upload a video", type=["mp4", "avi", "mov"])
+  if uploaded_video is not None:
+    tfile = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
+    tfile.write(uploaded_video.read())
 
-    # Press 'q' or 'Q' to exit
-    if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
+    cap = cv2.VideoCapture(tfile.name)
+    st_frame = st.empty()
+    stop_button = st.button("Stop Processing")
+
+    while cap.isOpened() and not stop_button:
+      ret, frame = cap.read()
+      if not ret:
         break
 
-cap.release()
-cv2.destroyAllWindows()
+      # Run YOLOv8 tracking with ByteTrack
+      results = model.track(frame, persist=True, conf=conf_threshold)
+      annotated_frame = results[0].plot()
+      annotated_rgb = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
+
+      st_frame.image(annotated_rgb, channels="RGB", use_container_width=True)
+
+    cap.release()
+    st.success("Video processing complete.")
